@@ -1,11 +1,13 @@
 # obsidian-mobile
 
+<img src="web/icon-192.png" width="96" alt="Sync のアイコン">
+
 Mac の Obsidian の保管庫を、GitHub の非公開リポジトリ経由で iPhone から読んだり書いたりするための 2 つの部品です。サーバーはいりません。
 
 | 部品 | 場所 | 役割 |
 |---|---|---|
 | **GitHub Vault Sync**（Obsidian プラグイン） | `plugin/` | Mac の保管庫と非公開リポジトリ（例：`obsidian-vault`）を同期する |
-| **Vault**（Web アプリ） | `web/` → GitHub Pages | iPhone のホーム画面に置いて、ノートを読む・編集する・チェックを付ける |
+| **Sync**（Web アプリ） | `web/` → GitHub Pages | iPhone のホーム画面に置いて、ノートを読む・編集する・チェックを付ける |
 
 ノートの中身はこのリポジトリには入りません。入るのは非公開リポジトリだけで、Web アプリは iPhone から GitHub API で直接読みに行きます。
 
