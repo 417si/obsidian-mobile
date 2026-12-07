@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Vault">
+<meta name="theme-color" content="#f6f5f2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#18181a" media="(prefers-color-scheme: dark)">
+<title>Vault</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<script src="vendor/marked.js"></script>
+<script src="vendor/purify.js"></script>
+<style>
+:root{
+  --bg:#f6f5f2;--panel:#fff;--ink:#1d1d1f;--sub:#6e6e73;--line:#e4e2dc;--accent:#6b4fd8;--accent-soft:#ece8fb;
+  --warn:#b4471f;--ok:#2f7d4f;--code:#f0eee9;
+  --font:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root{--bg:#18181a;--panel:#222225;--ink:#ececee;--sub:#9a9aa0;--line:#333338;--accent:#a593ff;--accent-soft:#2c2840;--code:#2a2a2e;--warn:#ff8a5c;--ok:#6fd39a}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 var(--font)}
+button,input,textarea,select{font:inherit;color:inherit}
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:6px;padding:calc(env(safe-area-inset-top) + 8px) 12px 8px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+header h1{flex:1;margin:0;font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+.ib{border:0;background:none;min-width:40px;height:40px;border-radius:10px;padding:0 8px;font-size:15px;color:var(--accent);cursor:pointer}
+.ib:active{background:var(--accent-soft)}
+.ib[hidden]{display:none}
+main{padding:12px 16px calc(env(safe-area-inset-bottom) + 90px);max-width:760px;margin:0 auto}
+.status{font-size:12px;color:var(--sub);text-align:center;padding:4px 0 0;min-height:22px}
+.status.err{color:var(--warn)}
+/* list */
+.search{width:100%;padding:10px 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel);margin:4px 0 12px;outline:none}
+.crumbs{font-size:13px;color:var(--sub);margin:0 2px 8px;display:flex;flex-wrap:wrap;gap:4px}
+.crumbs a{color:var(--accent);text-decoration:none}
+.list{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line);text-decoration:none;color:inherit}
+.row:last-child{border-bottom:0}
+.row:active{background:var(--accent-soft)}
+.row .ic{width:22px;text-align:center;font-size:17px;flex:none}
+.row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .meta{font-size:12px;color:var(--sub);flex:none}
+.empty{color:var(--sub);text-align:center;padding:30px 0}
+/* note */
+.props{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px 12px;margin:4px 0 16px;font-size:14px}
+.props div{display:flex;gap:12px;padding:5px 0;border-bottom:1px dashed var(--line)}
+.props div:last-child{border-bottom:0}
+.props b{flex:0 0 6.5em;color:var(--sub);font-weight:500}
+.props span{flex:1;min-width:0;word-break:break-all}
+.md{word-wrap:break-word}
+.md h1{font-size:1.55em;line-height:1.35;margin:.4em 0 .6em}
+.md h2{font-size:1.25em;line-height:1.4;margin:1.6em 0 .5em;padding-bottom:.2em;border-bottom:1px solid var(--line)}
+.md h3{font-size:1.08em;margin:1.3em 0 .4em}
+.md a{color:var(--accent);text-decoration:none}
+.md a.wl.missing{color:var(--sub);text-decoration:line-through dotted}
+.md code{font-family:var(--mono);font-size:.88em;background:var(--code);padding:.1em .35em;border-radius:5px}
+.md pre{background:var(--code);padding:12px;border-radius:10px;overflow:auto}
+.md pre code{background:none;padding:0}
+.md blockquote{margin:1em 0;padding:.2em 1em;border-left:3px solid var(--accent);color:var(--sub)}
+.md ul,.md ol{padding-left:1.4em}
+.md li{margin:.2em 0}
+.md li:has(> input[type=checkbox]){list-style:none;margin-left:-1.3em}
+.md input[type=checkbox]{width:19px;height:19px;vertical-align:-3px;margin:0 8px 0 0;accent-color:var(--accent)}
+.md li.done{color:var(--sub);text-decoration:line-through}
+.tw{overflow-x:auto;margin:1em -16px;padding:0 16px}
+.md table{border-collapse:collapse;font-size:14px;min-width:100%}
+.md th,.md td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+.md th{background:var(--code);font-weight:600;white-space:nowrap}
+.md img{max-width:100%;border-radius:8px}
+.md hr{border:0;border-top:1px solid var(--line);margin:2em 0}
+.base{margin:1em 0}
+.base td{white-space:nowrap}
+.base td:first-child{white-space:normal;min-width:11em}
+.base .cap{font-size:12px;color:var(--sub);margin-bottom:4px}
+/* editor */
+.ed{width:100%;min-height:calc(100vh - 160px);border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:14px;font:15px/1.65 var(--mono);resize:none;outline:none}
+.fab{position:fixed;right:18px;bottom:calc(env(safe-area-inset-bottom) + 18px);width:56px;height:56px;border-radius:28px;border:0;background:var(--accent);color:#fff;font-size:26px;box-shadow:0 6px 20px rgba(0,0,0,.18);cursor:pointer}
+.fab[hidden]{display:none}
+/* setup */
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;margin-top:10px}
+.card label{display:block;font-size:13px;color:var(--sub);margin:14px 0 4px}
+.card input{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);outline:none}
+.btn{display:block;width:100%;margin-top:18px;padding:13px;border:0;border-radius:12px;background:var(--accent);color:#fff;font-weight:600;cursor:pointer}
+.btn.ghost{background:var(--accent-soft);color:var(--accent)}
+.btn.danger{background:none;color:var(--warn);border:1px solid var(--line)}
+.note{font-size:13px;color:var(--sub);line-height:1.6}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 90px);transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:20px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw;text-align:center}
+.toast.on{opacity:.94}
+</style>
+</head>
+<body>
+<header>
+  <button class="ib" id="back" aria-label="戻る">‹ 戻る</button>
+  <button class="ib" id="files" aria-label="ファイル一覧">☰</button>
+  <h1 id="title">Vault</h1>
+  <button class="ib" id="refresh" aria-label="更新">↻</button>
+  <button class="ib" id="action" hidden></button>
+</header>
+<div class="status" id="status"></div>
+<main id="main"></main>
+<button class="fab" id="fab" aria-label="新しいノート" hidden>＋</button>
+<div class="toast" id="toast"></div>
+
+<script>
+'use strict';
+// ===== settings =====
+const K = 'vaultmobile.';
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(K + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(K + k, JSON.stringify(v)); } catch {} },
+  del(k) { try { localStorage.removeItem(K + k); } catch {} }
+};
+const S = Object.assign({ repo: '417si/obsidian-vault', branch: 'main', token: '', home: '00 課題ダッシュボード.md' }, store.get('settings', {}));
+const saveSettings = () => store.set('settings', S);
+
+// ===== IndexedDB: tree and file contents for offline reading =====
+const db = (() => {
+  let p;
+  const open = () => p || (p = new Promise((res, rej) => {
+    const r = indexedDB.open('vaultmobile', 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('kv'); r.result.createObjectStore('blobs'); };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const tx = async (store, mode, fn) => { const d = await open(); return new Promise((res, rej) => { const t = d.transaction(store, mode); const q = fn(t.objectStore(store)); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); }); };
+  return {
+    get: (s, k) => tx(s, 'readonly', o => o.get(k)).catch(() => undefined),
+    put: (s, k, v) => tx(s, 'readwrite', o => o.put(v, k)).catch(() => {}),
+    clear: s => tx(s, 'readwrite', o => o.clear()).catch(() => {})
+  };
+})();
+
+// ===== GitHub =====
+const enc = new TextEncoder(), dec = new TextDecoder();
+const b64 = { from(bytes) { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); },
+              to(str) { const s = atob(str.replace(/\s/g, '')); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; } };
+const encPath = p => p.split('/').map(encodeURIComponent).join('/');
+async function gh(method, path, body) {
+  const r = await fetch('https://api.github.com/repos/' + S.repo + path, {
+    method, cache: 'no-store',
+    headers: { Authorization: 'Bearer ' + S.token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  let j = null; try { j = await r.json(); } catch {}
+  if (!r.ok) { const e = new Error((j && j.message) || ('HTTP ' + r.status)); e.status = r.status; throw e; }
+  return j;
+}
+
+// ===== vault state =====
+const V = { files: {}, head: null, at: 0, online: true };   // files: path -> blob sha
+const HIDDEN = p => p === '.vault-sync' || p.startsWith('.obsidian/') || p.startsWith('.trash/') || /(^|\/)\.DS_Store$/.test(p);
+
+async function loadTree(force) {
+  const cached = await db.get('kv', 'tree:' + S.repo);
+  if (cached && !V.head) Object.assign(V, cached);
+  if (!force && V.head && Date.now() - V.at < 20000) return;
+  setStatus('読み込み中…');
+  try {
+    let ref;
+    try { ref = await gh('GET', '/git/ref/heads/' + encodeURIComponent(S.branch)); }
+    catch (e) { if (e.status === 409 || e.status === 404) { V.files = {}; V.head = null; V.at = Date.now(); setStatus('まだ空です。Mac の Obsidian で同期すると、ここに出てきます'); return; } throw e; }
+    if (ref.object.sha !== V.head) {
+      const c = await gh('GET', '/git/commits/' + ref.object.sha);
+      const t = await gh('GET', '/git/trees/' + c.tree.sha + '?recursive=1');
+      const files = {};
+      for (const e of t.tree) if (e.type === 'blob' && !HIDDEN(e.path)) files[e.path] = e.sha;
+      V.files = files; V.head = ref.object.sha;
+    }
+    V.at = Date.now(); V.online = true;
+    await db.put('kv', 'tree:' + S.repo, { files: V.files, head: V.head, at: V.at });
+    setStatus(syncedLabel());
+  } catch (e) {
+    V.online = false;
+    if (e.status === 401) setStatus('トークンが無効です。設定を確認してください', true);
+    else if (e.status === 404) setStatus('リポジトリが見つかりません（名前かトークンの権限）', true);
+    else setStatus(V.head ? 'オフライン：保存してある内容を表示しています' : '読み込めませんでした: ' + e.message, true);
+  }
+}
+const syncedLabel = () => '最新 ' + new Date(V.at).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+
+async function readBytes(path) {
+  const sha = V.files[path];
+  if (!sha) throw new Error('ファイルがありません: ' + path);
+  let b = await db.get('blobs', sha);
+  if (!b) { const j = await gh('GET', '/git/blobs/' + sha); b = j.content; await db.put('blobs', sha, b); }
+  return b64.to(b);
+}
+const readText = async path => dec.decode(await readBytes(path));
+
+async function writeText(path, text, message) {
+  const content = b64.from(enc.encode(text));
+  const body = { message: message || ('iPhone: ' + baseName(path)), content, branch: S.branch };
+  if (V.files[path]) body.sha = V.files[path];
+  let j;
+  try { j = await gh('PUT', '/contents/' + encPath(path), body); }
+  catch (e) {
+    if (e.status === 409 || e.status === 422) {
+      // changed on the Mac in the meantime: keep both
+      const other = conflictPath(path);
+      delete body.sha;
+      j = await gh('PUT', '/contents/' + encPath(other), Object.assign(body, { message: 'iPhone（衝突のため別名で保存）: ' + baseName(other) }));
+      await finishWrite(other, j, content);
+      toast('Mac 側でも変更されていたので「' + baseName(other) + '」として保存しました');
+      return other;
+    }
+    throw e;
+  }
+  await finishWrite(path, j, content);
+  return path;
+}
+async function finishWrite(path, j, content) {
+  V.files[path] = j.content.sha;
+  V.head = j.commit.sha; V.at = Date.now();
+  await db.put('blobs', j.content.sha, content);
+  await db.put('kv', 'tree:' + S.repo, { files: V.files, head: V.head, at: V.at });
+}
+async function removeFile(path) {
+  await gh('DELETE', '/contents/' + encPath(path), { message: 'iPhone: 削除 ' + baseName(path), sha: V.files[path], branch: S.branch });
+  delete V.files[path]; V.head = null; await loadTree(true);
+}
+function conflictPath(path) {
+  const d = new Date(), z = n => String(n).padStart(2, '0');
+  const s = ' (Mac ' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + ' 衝突)';
+  const dot = path.lastIndexOf('.');
+  return dot > path.lastIndexOf('/') ? path.slice(0, dot) + s + path.slice(dot) : path + s;
+}
+
+// ===== names and links =====
+const baseName = p => p.split('/').pop();
+const stem = p => baseName(p).replace(/\.md$/i, '');
+const dirOf = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Obsidian-style resolution: exact path, then path + .md, then the shortest path with that file name
+function resolve(target, from) {
+  target = target.split('#')[0].trim();
+  if (!target) return from;
+  const all = Object.keys(V.files);
+  for (const cand of [target, target + '.md']) if (V.files[cand]) return cand;
+  const rel = dirOf(from) ? dirOf(from) + '/' : '';
+  for (const cand of [rel + target, rel + target + '.md']) if (V.files[cand]) return cand;
+  const name = target.includes('/') ? target : baseName(target);
+  const hits = all.filter(p => p === name || p.endsWith('/' + name) || p === name + '.md' || p.endsWith('/' + name + '.md'));
+  hits.sort((a, b) => a.length - b.length);
+  return hits[0] || null;
+}
+
+// ===== frontmatter =====
+function splitFrontmatter(text) {
+  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
+  if (!m) return { props: [], body: text, fmLines: 0 };
+  const props = [];
+  for (const line of m[1].split(/\r?\n/)) {
+    const kv = line.match(/^([^:#\s][^:]*):\s*(.*)$/);
+    if (kv) props.push([kv[1].trim(), kv[2].trim().replace(/^["']|["']$/g, '')]);
+    else if (/^\s+-\s+/.test(line) && props.length) { const last = props[props.length - 1]; last[1] = (last[1] ? last[1] + ', ' : '') + line.replace(/^\s+-\s+/, ''); }
+  }
+  return { props, body: text.slice(m[0].length), fmLines: m[0].split('\n').length - 1 };
+}
+function prettyValue(v) {
+  const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?$/);
+  if (m) {
+    const d = new Date(+m[1], +m[2] - 1, +m[3]);
+    const w = '日月火水木金土'[d.getDay()];
+    return (+m[2]) + '/' + (+m[3]) + '（' + w + '）' + (m[4] ? ' ' + m[4] + ':' + m[5] : '');
+  }
+  return v;
+}
+
+// ===== markdown rendering =====
+marked.use({ gfm: true, breaks: false });
+function preprocess(body, from) {
+  // outside code fences only: turn [[links]] and ![[embeds]] into HTML
+  const parts = body.split(/(```[\s\S]*?```)/g);
+  return parts.map((seg, i) => i % 2 ? seg : seg.replace(/(!?)\[\[([^\]\n]+?)\]\]/g, (all, bang, inner) => {
+    inner = inner.replace(/\\\|/g, '|');
+    const [target, alias] = inner.split('|');
+    const path = resolve(target, from);
+    if (bang) {
+      if (path && /\.base$/i.test(path)) return '\n\n<div class="base" data-path="' + esc(path) + '"></div>\n\n';
+      if (path && /\.(png|jpe?g|gif|webp|svg|heic)$/i.test(path)) return '<img data-vault="' + esc(path) + '" alt="' + esc(alias || baseName(path)) + '">';
+    }
+    const label = alias || target.split('#')[0].split('/').pop().replace(/\.md$/i, '');
+    return '<a class="wl' + (path ? '' : ' missing') + '" data-target="' + esc(path || '') + '">' + esc(label) + '</a>';
+  })).join('');
+}
+const purify = html => DOMPurify.sanitize(html, { ADD_ATTR: ['data-target', 'data-path', 'data-vault', 'target'] });
+
+function taskLines(text) {
+  // line numbers of "- [ ]" items, in order, skipping code fences (same order marked renders them)
+  const out = []; let fence = false;
+  text.split('\n').forEach((l, i) => { if (/^\s*```/.test(l)) fence = !fence; else if (!fence && /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]/.test(l)) out.push(i); });
+  return out;
+}
+
+// ===== bases (Obsidian .base) — the subset the dashboard uses =====
+function parseBase(src) {
+  const folder = (src.match(/file\.inFolder\(\s*["']([^"']+)["']\s*\)/) || [])[1] || '';
+  const order = []; const lines = src.split('\n'); let inOrder = false;
+  for (const l of lines) {
+    if (/^\s+order:\s*$/.test(l)) { inOrder = true; continue; }
+    if (inOrder) { const m = l.match(/^\s+-\s+(.+)$/); if (m && !/^\s+-\s+property:/.test(l)) { order.push(m[1].trim()); continue; } inOrder = false; }
+  }
+  const sp = src.match(/property:\s*(\S+)[\s\S]*?direction:\s*(ASC|DESC)/i);
+  return { folder, order: order.length ? order : ['file.name'], sortBy: sp ? sp[1] : null, desc: sp ? /DESC/i.test(sp[2]) : false };
+}
+async function renderBase(el) {
+  const path = el.dataset.path;
+  try {
+    const b = parseBase(await readText(path));
+    const notes = Object.keys(V.files).filter(p => /\.md$/i.test(p) && (!b.folder || p.startsWith(b.folder + '/')));
+    const rows = await Promise.all(notes.map(async p => ({ p, props: Object.fromEntries(splitFrontmatter(await readText(p)).props) })));
+    if (b.sortBy) rows.sort((x, y) => String(x.props[b.sortBy] || '￿').localeCompare(String(y.props[b.sortBy] || '￿'), 'ja') * (b.desc ? -1 : 1));
+    const head = b.order.map(c => '<th>' + esc(c === 'file.name' ? '名前' : c) + '</th>').join('');
+    const body = rows.map(r => '<tr>' + b.order.map(c => c === 'file.name'
+      ? '<td><a class="wl" data-target="' + esc(r.p) + '">' + esc(stem(r.p)) + '</a></td>'
+      : '<td>' + esc(prettyValue(r.props[c] || '')) + '</td>').join('') + '</tr>').join('');
+    el.innerHTML = purify('<div class="cap">' + esc(stem(path)) + '（' + rows.length + ' 件）</div><div class="tw"><table><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div>');
+  } catch (e) { el.textContent = '一覧を読めませんでした: ' + e.message; }
+}
+
+// ===== UI =====
+const $ = id => document.getElementById(id);
+const main = $('main');
+let toastTimer;
+function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), 2600); }
+function setStatus(t, err) { const el = $('status'); el.textContent = t || ''; el.classList.toggle('err', !!err); }
+function chrome({ title, back = true, action = null, fab = false }) {
+  $('title').textContent = title;
+  $('back').hidden = !back;
+  const a = $('action'); a.hidden = !action;
+  if (action) { a.textContent = action.label; a.onclick = action.run; }
+  $('fab').hidden = !fab;
+}
+const go = h => { if (location.hash === h) route(); else location.hash = h; };
+const enc1 = s => encodeURIComponent(s);
+
+function viewSetup(first) {
+  chrome({ title: '設定', back: !first });
+  main.innerHTML = `
+    <div class="card">
+      <div class="note">Mac の Obsidian と同じ GitHub の非公開リポジトリを開きます。トークンはこの iPhone の中にだけ保存されます。</div>
+      <label>リポジトリ（owner/名前）</label><input id="f-repo" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(S.repo)}">
+      <label>ブランチ</label><input id="f-branch" autocapitalize="off" value="${esc(S.branch)}">
+      <label>トークン（fine-grained、このリポジトリの Contents を Read and write）</label><input id="f-token" type="password" autocomplete="off" value="${esc(S.token)}">
+      <label>最初に開くノート</label><input id="f-home" autocapitalize="off" value="${esc(S.home)}">
+      <button class="btn" id="f-save">保存して開く</button>
+      ${first ? '' : '<button class="btn danger" id="f-clear">この端末から消す（トークンと保存した内容）</button>'}
+    </div>`;
+  $('f-save').onclick = async () => {
+    S.repo = $('f-repo').value.trim().replace(/^https:\/\/github.com\//, '').replace(/\.git$/, '');
+    S.branch = $('f-branch').value.trim() || 'main';
+    S.token = $('f-token').value.trim();
+    S.home = $('f-home').value.trim();
+    if (!S.repo || !S.token) { toast('リポジトリとトークンを入れてください'); return; }
+    saveSettings(); V.head = null; V.at = 0;
+    await loadTree(true);
+    go('#/home');
+  };
+  const c = $('f-clear');
+  if (c) c.onclick = async () => { if (!confirm('この端末からトークンと保存した内容を消しますか？（GitHub 上のノートは消えません）')) return; store.del('settings'); await db.clear('kv'); await db.clear('blobs'); location.hash = ''; location.reload(); };
+}
+
+const ICON = p => /\.base$/i.test(p) ? '▦' : /\.md$/i.test(p) ? '▤' : /\.(png|jpe?g|gif|webp|svg|heic)$/i.test(p) ? '◩' : '◇';
+function viewFolder(folder, q) {
+  chrome({ title: folder ? baseName(folder) : 'すべてのノート', back: !!folder, action: { label: '⚙︎', run: () => go('#/settings') }, fab: true });
+  const pre = folder ? folder + '/' : '';
+  const all = Object.keys(V.files).sort((a, b) => a.localeCompare(b, 'ja'));
+  const crumbs = ['<a href="#/f/">保管庫</a>'].concat(folder ? folder.split('/').map((s, i, a) => '<a href="#/f/' + enc1(a.slice(0, i + 1).join('/')) + '">' + esc(s) + '</a>') : []).join(' / ');
+  let rows = '';
+  if (q) {
+    const ql = q.toLowerCase();
+    rows = all.filter(p => p.toLowerCase().includes(ql)).map(p => row('#/n/' + enc1(p), ICON(p), stem(p), dirOf(p))).join('');
+  } else {
+    const dirs = new Set(), files = [];
+    for (const p of all) {
+      if (!p.startsWith(pre)) continue;
+      const rest = p.slice(pre.length);
+      if (rest.includes('/')) dirs.add(rest.split('/')[0]); else files.push(p);
+    }
+    rows = [...dirs].sort((a, b) => a.localeCompare(b, 'ja')).map(d => row('#/f/' + enc1(pre + d), '▸', d, '')).join('')
+         + files.map(p => row('#/n/' + enc1(p), ICON(p), stem(p), '')).join('');
+  }
+  main.innerHTML = `<input class="search" id="q" type="search" placeholder="ファイル名で探す" value="${esc(q || '')}">
+    ${q ? '' : '<div class="crumbs">' + crumbs + '</div>'}
+    <div class="list">${rows || '<div class="empty">' + (V.head ? 'ここには何もありません' : 'まだノートがありません') + '</div>'}</div>`;
+  const qi = $('q');
+  qi.oninput = () => { const v = qi.value; history.replaceState(null, '', v ? '#/s/' + enc1(v) : '#/f/' + enc1(folder)); viewFolder(folder, v); const n = $('q'); n.focus(); n.setSelectionRange(v.length, v.length); };
+  $('fab').onclick = () => newNote(folder);
+}
+const row = (href, ic, nm, meta) => `<a class="row" href="${href}"><span class="ic">${ic}</span><span class="nm">${esc(nm)}</span><span class="meta">${esc(meta)}</span></a>`;
+
+async function newNote(folder) {
+  const name = (prompt('ノートの名前') || '').trim().replace(/[\\/:]/g, '-');
+  if (!name) return;
+  const path = (folder ? folder + '/' : '') + (/\.md$/i.test(name) ? name : name + '.md');
+  if (V.files[path]) { toast('同じ名前のノートがあります'); return; }
+  try { await writeText(path, '# ' + name.replace(/\.md$/i, '') + '\n\n', 'iPhone: 新規 ' + baseName(path)); go('#/e/' + enc1(path)); }
+  catch (e) { toast('作れませんでした: ' + e.message); }
+}
+
+async function viewNote(path) {
+  chrome({ title: stem(path), action: /\.(md|base|txt)$/i.test(path) ? { label: '編集', run: () => go('#/e/' + enc1(path)) } : null });
+  if (!V.files[path]) { main.innerHTML = '<div class="empty">このノートは見つかりません（Mac で名前が変わったか、削除されたかもしれません）</div>'; return; }
+  if (/\.(png|jpe?g|gif|webp|svg)$/i.test(path)) { const u = URL.createObjectURL(new Blob([await readBytes(path)], { type: mimeOf(path) })); main.innerHTML = '<div class="md"><img src="' + u + '"></div>'; return; }
+  if (!/\.(md|base|txt|csv|json)$/i.test(path)) { main.innerHTML = '<div class="empty">この種類のファイルは表示できません</div>'; return; }
+  let text;
+  try { text = await readText(path); } catch (e) { main.innerHTML = '<div class="empty">読めませんでした: ' + esc(e.message) + '</div>'; return; }
+  if (/\.base$/i.test(path)) { main.innerHTML = '<div class="md"><div class="base" data-path="' + esc(path) + '"></div></div>'; await renderBase(main.querySelector('.base')); wire(path); return; }
+  if (!/\.md$/i.test(path)) { main.innerHTML = '<pre class="md">' + esc(text) + '</pre>'; return; }
+  const { props, body, fmLines } = splitFrontmatter(text);
+  const propsHtml = props.length ? '<div class="props">' + props.map(([k, v]) => '<div><b>' + esc(k) + '</b><span>' + esc(prettyValue(v)) + '</span></div>').join('') + '</div>' : '';
+  let html = purify(marked.parse(preprocess(body, path)));
+  main.innerHTML = propsHtml + '<div class="md">' + html + '</div>';
+  // tables scroll sideways on a phone
+  main.querySelectorAll('.md > table').forEach(t => { const w = document.createElement('div'); w.className = 'tw'; t.replaceWith(w); w.appendChild(t); });
+  // checkboxes write straight back to the note
+  const lines = taskLines(body);
+  main.querySelectorAll('.md input[type=checkbox]').forEach((cb, i) => {
+    cb.disabled = false;
+    const li = cb.closest('li'); if (li && cb.checked) li.classList.add('done');
+    cb.onchange = async () => {
+      const ln = lines[i]; if (ln == null) return;
+      const all = text.split('\n'); const at = fmLines + ln;
+      all[at] = all[at].replace(/\[( |x|X)\]/, cb.checked ? '[x]' : '[ ]');
+      const next = all.join('\n');
+      if (li) li.classList.toggle('done', cb.checked);
+      try { const saved = await writeText(path, next, 'iPhone: ' + (cb.checked ? '完了 ' : '未完了 ') + stem(path)); text = next; if (saved !== path) go('#/n/' + enc1(saved)); }
+      catch (e) { cb.checked = !cb.checked; if (li) li.classList.toggle('done', cb.checked); toast('保存できませんでした: ' + e.message); }
+    };
+  });
+  main.querySelectorAll('.base').forEach(renderBase);
+  main.querySelectorAll('img[data-vault]').forEach(async img => { try { img.src = URL.createObjectURL(new Blob([await readBytes(img.dataset.vault)], { type: mimeOf(img.dataset.vault) })); } catch {} });
+  wire(path);
+}
+function wire() {
+  main.onclick = e => {
+    const a = e.target.closest('a'); if (!a) return;
+    if (a.classList.contains('wl')) { e.preventDefault(); if (a.dataset.target) go('#/n/' + enc1(a.dataset.target)); else toast('このノートはまだありません'); return; }
+    const href = a.getAttribute('href') || '';
+    if (/^https?:/i.test(href)) { a.target = '_blank'; a.rel = 'noopener'; }
+  };
+}
+const mimeOf = p => ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' }[p.split('.').pop().toLowerCase()] || 'application/octet-stream');
+
+async function viewEdit(path) {
+  let text = '';
+  try { text = V.files[path] ? await readText(path) : ''; } catch (e) { toast(e.message); }
+  const original = text;
+  chrome({ title: '編集: ' + stem(path), action: { label: '保存', run: save } });
+  main.innerHTML = '<textarea class="ed" id="ed" spellcheck="false"></textarea><button class="btn danger" id="del">このノートを削除</button>';
+  const ed = $('ed'); ed.value = text;
+  const draftKey = 'draft:' + S.repo + ':' + path;
+  const draft = store.get(draftKey, null);
+  if (draft != null && draft !== text && confirm('保存していない下書きがあります。復元しますか？')) ed.value = draft;
+  ed.oninput = () => store.set(draftKey, ed.value);
+  async function save() {
+    if (ed.value === original) { history.back(); return; }
+    $('action').textContent = '保存中…';
+    try {
+      const saved = await writeText(path, ed.value);
+      store.del(draftKey); toast('保存しました');
+      location.replace('#/n/' + enc1(saved));
+    } catch (e) { $('action').textContent = '保存'; toast('保存できませんでした: ' + e.message + '（下書きは残っています）'); }
+  }
+  $('del').onclick = async () => {
+    if (!confirm('「' + stem(path) + '」を削除しますか？ Mac の Obsidian からも消えます（Mac では .trash フォルダに移ります）')) return;
+    try { await removeFile(path); store.del(draftKey); toast('削除しました'); go('#/f/' + enc1(dirOf(path))); }
+    catch (e) { toast('削除できませんでした: ' + e.message); }
+  };
+}
+
+// ===== router =====
+async function route() {
+  if (!S.token) { viewSetup(true); return; }
+  const h = decodeURIComponent(location.hash.slice(1) || '/home');
+  window.scrollTo(0, 0);
+  if (h === '/settings') return viewSetup(false);
+  await loadTree(false);
+  if (h === '/home') { if (S.home && V.files[S.home]) { await viewNote(S.home); $('back').hidden = true; return; } return viewFolder(''); }
+  if (h.startsWith('/f/')) return viewFolder(h.slice(3));
+  if (h.startsWith('/s/')) return viewFolder('', h.slice(3));
+  if (h.startsWith('/n/')) return viewNote(h.slice(3));
+  if (h.startsWith('/e/')) return viewEdit(h.slice(3));
+  viewFolder('');
+}
+window.addEventListener('hashchange', route);
+$('back').onclick = () => history.length > 1 ? history.back() : go('#/home');
+$('files').onclick = () => go('#/f/');
+$('refresh').onclick = async () => { await loadTree(true); route(); };
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || !S.token) return;
+  const before = V.head; await loadTree(false);
+  if (V.head !== before && !location.hash.startsWith('#/e/')) route();
+});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+route();
+</script>
+</body>
+</html>
