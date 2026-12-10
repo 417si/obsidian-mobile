@@ -272,26 +272,84 @@ async function readBytes(path) {
 }
 const readText = async path => dec.decode(await readBytes(path));
 
-async function writeText(path, text, message) {
-  const content = b64.from(enc.encode(text));
-  const body = { message: message || ('iPhone: ' + baseName(path)), content, branch: S.branch };
-  if (V.files[path]) body.sha = V.files[path];
-  let j;
-  try { j = await gh('PUT', '/contents/' + encPath(path), body); }
-  catch (e) {
-    if (e.status === 409 || e.status === 422) {
-      // changed on the Mac in the meantime: keep both
-      const other = conflictPath(path);
-      delete body.sha;
-      j = await gh('PUT', '/contents/' + encPath(other), Object.assign(body, { message: 'iPhone（衝突のため別名で保存）: ' + baseName(other) }));
-      await finishWrite(other, j, content);
-      toast('Mac 側でも変更されていたので「' + baseName(other) + '」として保存しました');
-      return other;
+// <merge3>
+// Line-based three-way merge. base, mine, theirs are strings.
+// Changes from both sides are combined; where both changed the same lines
+// differently, `mine` wins for that stretch. Returns { text, conflicts }.
+function merge3(base, mine, theirs) {
+  if (mine === theirs) return { text: mine, conflicts: 0 };
+  if (base === mine) return { text: theirs, conflicts: 0 };
+  if (base === theirs) return { text: mine, conflicts: 0 };
+  const B = base.split('\n'), M = mine.split('\n'), T = theirs.split('\n');
+  if (B.length * Math.max(M.length, T.length) > 4e6) return { text: mine, conflicts: 1 };
+  // hunks: base[bs, be) is replaced by lines
+  const hunks = (a, b) => {
+    const n = a.length, m = b.length, L = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    const out = []; let i = 0, j = 0, h = null;
+    const flush = () => { if (h) { out.push(h); h = null; } };
+    while (i < n || j < m) {
+      if (i < n && j < m && a[i] === b[j]) { flush(); i++; j++; }
+      else if (j < m && (i >= n || L[i][j + 1] >= L[i + 1][j])) { h = h || { bs: i, be: i, lines: [] }; h.lines.push(b[j]); j++; }
+      else { h = h || { bs: i, be: i, lines: [] }; i++; h.be = i; }
     }
-    throw e;
+    flush();
+    return out;
+  };
+  const hm = hunks(B, M).map(h => ({ ...h, side: 'm' })), ht = hunks(B, T).map(h => ({ ...h, side: 't' }));
+  const all = hm.concat(ht).sort((x, y) => x.bs - y.bs || x.be - y.be);
+  const out = []; let pos = 0, conflicts = 0, k = 0;
+  // apply one side's hunks inside base[cs, ce)
+  const render = (list, cs, ce) => { const r = []; let p = cs; for (const h of list) { r.push(...B.slice(p, h.bs), ...h.lines); p = h.be; } r.push(...B.slice(p, ce)); return r; };
+  while (k < all.length) {
+    const cl = [all[k]]; let cs = all[k].bs, ce = all[k].be; k++;
+    while (k < all.length) {
+      const h = all[k];
+      const ins = h.bs === h.be || cl.some(c => c.bs === c.be && c.bs === h.bs);
+      if (h.bs < ce || (h.bs === ce && ins && cl.some(c => c.side !== h.side))) { cl.push(h); ce = Math.max(ce, h.be); k++; } else break;
+    }
+    out.push(...B.slice(pos, cs));
+    const sm = cl.filter(c => c.side === 'm'), st = cl.filter(c => c.side === 't');
+    if (!st.length) out.push(...render(sm, cs, ce));
+    else if (!sm.length) out.push(...render(st, cs, ce));
+    else {
+      const a = render(sm, cs, ce), b = render(st, cs, ce);
+      if (a.join('\n') !== b.join('\n')) conflicts++;
+      out.push(...a);
+    }
+    pos = ce;
   }
-  await finishWrite(path, j, content);
-  return path;
+  out.push(...B.slice(pos));
+  return { text: out.join('\n'), conflicts };
+}
+// </merge3>
+
+// Save a note. `base` is the text this edit started from: if the Mac changed the
+// note in the meantime, both sets of changes are merged into the same note.
+async function writeText(path, text, message, base) {
+  let out = text, overlaps = 0, merged = false;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const content = b64.from(enc.encode(out));
+    const body = { message: message || ('iPhone: ' + baseName(path)), content, branch: S.branch };
+    if (V.files[path]) body.sha = V.files[path];
+    try {
+      const j = await gh('PUT', '/contents/' + encPath(path), body);
+      await finishWrite(path, j, content);
+      if (overlaps) toast('Mac でも同じ行が変わっていたので、この iPhone の内容を残しました');
+      return { path, text: out, merged };
+    } catch (e) {
+      if (!(e.status === 409 || e.status === 422) || attempt === 3) throw e;
+      // someone else saved first: read their version and merge into it
+      const cur = await gh('GET', '/contents/' + encPath(path) + '?ref=' + encodeURIComponent(S.branch));
+      const theirs = dec.decode(b64.to(cur.content));
+      V.files[path] = cur.sha;
+      await db.put('blobs', cur.sha, cur.content.replace(/\s/g, ''));
+      if (theirs === out) { return { path, text: out, merged: true }; }
+      const r = base == null ? { text: out, conflicts: 0 } : merge3(base, out, theirs);
+      out = r.text; overlaps += r.conflicts; merged = true;
+      base = theirs;   // the next attempt builds on what is there now
+    }
+  }
 }
 async function finishWrite(path, j, content) {
   V.files[path] = j.content.sha;
@@ -302,12 +360,6 @@ async function finishWrite(path, j, content) {
 async function removeFile(path) {
   await gh('DELETE', '/contents/' + encPath(path), { message: 'iPhone: 削除 ' + baseName(path), sha: V.files[path], branch: S.branch });
   delete V.files[path]; V.head = null; await loadTree(true);
-}
-function conflictPath(path) {
-  const d = new Date(), z = n => String(n).padStart(2, '0');
-  const s = ' (Mac ' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + ' 衝突)';
-  const dot = path.lastIndexOf('.');
-  return dot > path.lastIndexOf('/') ? path.slice(0, dot) + s + path.slice(dot) : path + s;
 }
 
 // ===== names and links =====
@@ -599,7 +651,7 @@ async function viewNote(path) {
       all[at] = all[at].replace(/\[( |x|X)\]/, cb.checked ? '[x]' : '[ ]');
       const next = all.join('\n');
       if (li) li.classList.toggle('done', cb.checked);
-      try { const saved = await writeText(path, next, 'iPhone: ' + (cb.checked ? '完了 ' : '未完了 ') + stem(path)); text = next; if (saved !== path) go('#/n/' + enc1(saved)); }
+      try { const res = await writeText(path, next, 'iPhone: ' + (cb.checked ? '完了 ' : '未完了 ') + stem(path), text); text = res.text; if (res.merged) route(true); }
       catch (e) { cb.checked = !cb.checked; if (li) li.classList.toggle('done', cb.checked); toast('保存できませんでした: ' + e.message); }
     };
   });
@@ -675,9 +727,9 @@ async function viewEdit(path) {
     if (ed.value === original) { cleanup(); go('#/n/' + enc1(path)); return; }
     const btn = $('btn-save'); btn.textContent = '保存中…';
     try {
-      const saved = await writeText(path, ed.value);
-      store.del(draftKey); cleanup(); toast('保存しました');
-      location.replace('#/n/' + enc1(saved));
+      const res = await writeText(path, ed.value, null, original);
+      store.del(draftKey); cleanup(); toast(res.merged ? 'Mac の変更とまとめて保存しました' : '保存しました');
+      location.replace('#/n/' + enc1(path));
     } catch (e) { btn.textContent = '保存'; toast('保存できませんでした: ' + e.message + '（下書きは残っています）'); }
   }
 }

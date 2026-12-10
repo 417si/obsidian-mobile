@@ -1,7 +1,7 @@
 {
   "id": "github-vault-sync",
   "name": "GitHub Vault Sync",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minAppVersion": "1.4.0",
   "description": "保管庫を GitHub の非公開リポジトリと REST API で同期します（git 不要）。",
   "author": "417si",

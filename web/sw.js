@@ -1,5 +1,5 @@
 // App shell offline cache. Notes themselves live in IndexedDB; GitHub calls are never cached here.
-const CACHE = 'sync-shell-v4';
+const CACHE = 'sync-shell-v5';
 const SHELL = ['./', 'index.html', 'vendor/marked.js', 'vendor/purify.js', 'manifest.webmanifest', 'icon-192.png', 'apple-touch-icon.png', 'icon.svg', 'favicon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

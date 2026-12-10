@@ -84,13 +84,30 @@ const o = { repo: 'o/r', branch: 'main', token: 'x', exclude: '.obsidian/\n.DS_S
   gh.phoneWrite('new.md', null);
   r = await syncWithRetry(o, v.fs, gh.http, st);
   assert.ok(!('new.md' in v.files)); assert.strictEqual(r.deletedLocal, 1);
-  // 6. both edit the same note -> both versions kept
-  gh.phoneWrite('課題/b.md', 'PHONE'); v.set('課題/b.md', 'MAC');
+  // 6. both edit the same note on different lines -> one merged note, no copy
+  v.set('課題/b.md', 'line1\nline2\nline3'); await syncWithRetry(o, v.fs, gh.http, st);
+  gh.phoneWrite('課題/b.md', 'line1 phone\nline2\nline3'); v.set('課題/b.md', 'line1\nline2\nline3 mac');
   r = await syncWithRetry(o, v.fs, gh.http, st);
-  assert.strictEqual(r.conflicts, 1);
-  const copy = Object.keys(v.files).find(p => p.startsWith('課題/b (iPhone '));
-  assert.ok(copy, 'conflict copy exists'); assert.strictEqual(v.text(copy), 'PHONE');
-  assert.strictEqual(gh.read('課題/b.md'), 'MAC'); assert.strictEqual(gh.read(copy), 'PHONE');
+  assert.strictEqual(r.merged, 1); assert.strictEqual(r.overlaps, 0);
+  assert.strictEqual(v.text('課題/b.md'), 'line1 phone\nline2\nline3 mac');
+  assert.strictEqual(gh.read('課題/b.md'), 'line1 phone\nline2\nline3 mac');
+  assert.ok(!Object.keys(v.files).some(p => /iPhone|衝突/.test(p)), 'no copy files');
+  // 6b. same line on both sides -> Mac wins, still no copy
+  gh.phoneWrite('課題/b.md', 'PHONE\nline2\nline3 mac'); v.set('課題/b.md', 'MAC\nline2\nline3 mac');
+  r = await syncWithRetry(o, v.fs, gh.http, st);
+  assert.strictEqual(r.overlaps, 1); assert.strictEqual(gh.read('課題/b.md'), 'MAC\nline2\nline3 mac');
+  assert.ok(!Object.keys(v.files).some(p => /iPhone|衝突/.test(p)), 'no copy files');
+  // 6c. THE BUG: the note changes between being fingerprinted and being uploaded (typing during sync)
+  v.set('課題/b.md', 'typing 1');
+  const realRead = v.fs.read; let reads = 0;
+  v.fs.read = async p => { if (p === '課題/b.md' && ++reads === 2) v.set(p, 'typing 1 and more'); return realRead(p); };
+  await syncWithRetry(o, v.fs, gh.http, st);
+  v.fs.read = realRead;
+  v.set('課題/b.md', 'typing 1 and more, still typing');
+  r = await syncWithRetry(o, v.fs, gh.http, st);
+  assert.strictEqual(r.merged, 0, 'a Mac-only edit must not be treated as a two-sided edit');
+  assert.strictEqual(gh.read('課題/b.md'), 'typing 1 and more, still typing');
+  assert.ok(!Object.keys(v.files).some(p => /iPhone|衝突/.test(p)), 'no copy files');
   // 7. phone pushes while the mac is committing -> retry, nothing lost
   v.set('c.md', 'C'); gh.raceOnce = () => gh.phoneWrite('d.md', 'D');
   r = await syncWithRetry(o, v.fs, gh.http, st);
