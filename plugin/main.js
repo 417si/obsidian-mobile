@@ -224,8 +224,11 @@ async function syncOnce(o, fs, http, state, log) {
     if (L && R) {
       const lbuf = await fs.read(p);
       if (TEXT.test(p)) {
-        const base = B ? dec.decode(await gh.blob(B)) : '';
-        const r = merge3(base, dec.decode(lbuf), dec.decode(await gh.blob(R)));
+        const theirs = dec.decode(await gh.blob(R));
+        // a base recorded by plugin 1.0 may never have been uploaded: then the Mac's text wins
+        let base = theirs;
+        if (B) { try { base = dec.decode(await gh.blob(B)); } catch (e) { if (e.status !== 404 && e.status !== 422) throw e; } }
+        const r = merge3(base, dec.decode(lbuf), theirs);
         const out = enc.encode(r.text).buffer;
         await fs.write(p, out);
         pushes.push({ path: p, buf: out });

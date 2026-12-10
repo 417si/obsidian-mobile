@@ -32,7 +32,7 @@ function fakeGitHub() {
       if (req.method === 'PUT' && path.startsWith('/contents/')) { gh.phoneWrite(decodeURIComponent(path.slice(10)), Buffer.from(body.content, 'base64').toString()); return { status: 201, json: {} }; }
       if (req.method === 'GET' && path.startsWith('/git/commits/')) return ok({ tree: { sha: commits[path.slice(13)].tree } });
       if (req.method === 'GET' && path.startsWith('/git/trees/')) { const t = trees[path.slice(11).split('?')[0]]; return ok({ truncated: false, tree: Object.entries(t).map(([p, s]) => ({ path: p, sha: s, type: 'blob' })) }); }
-      if (req.method === 'GET' && path.startsWith('/git/blobs/')) return ok({ content: blobs[path.slice(11)] });
+      if (req.method === 'GET' && path.startsWith('/git/blobs/')) return blobs[path.slice(11)] ? ok({ content: blobs[path.slice(11)] }) : { status: 404, json: { message: 'Not Found' } };
       if (req.method === 'POST' && path === '/git/blobs') return { status: 201, json: { sha: putBlob(Buffer.from(body.content, 'base64')) } };
       if (req.method === 'POST' && path === '/git/trees') { const f = { ...trees[body.base_tree] }; for (const e of body.tree) { if (e.sha === null) delete f[e.path]; else f[e.path] = e.sha; } const t = id('t'); trees[t] = f; return { status: 201, json: { sha: t } }; }
       if (req.method === 'POST' && path === '/git/commits') { const c = id('c'); commits[c] = { tree: body.tree, parent: body.parents[0] }; return { status: 201, json: { sha: c } }; }
@@ -107,6 +107,12 @@ const o = { repo: 'o/r', branch: 'main', token: 'x', exclude: '.obsidian/\n.DS_S
   r = await syncWithRetry(o, v.fs, gh.http, st);
   assert.strictEqual(r.merged, 0, 'a Mac-only edit must not be treated as a two-sided edit');
   assert.strictEqual(gh.read('課題/b.md'), 'typing 1 and more, still typing');
+  assert.ok(!Object.keys(v.files).some(p => /iPhone|衝突/.test(p)), 'no copy files');
+  // 6d. state from plugin 1.0 points at a base that was never uploaded: no crash, Mac wins, no copy
+  st.base['課題/b.md'] = 'f'.repeat(40);
+  gh.phoneWrite('課題/b.md', 'phone side'); v.set('課題/b.md', 'mac side');
+  r = await syncWithRetry(o, v.fs, gh.http, st);
+  assert.strictEqual(gh.read('課題/b.md'), 'mac side'); assert.strictEqual(v.text('課題/b.md'), 'mac side');
   assert.ok(!Object.keys(v.files).some(p => /iPhone|衝突/.test(p)), 'no copy files');
   // 7. phone pushes while the mac is committing -> retry, nothing lost
   v.set('c.md', 'C'); gh.raceOnce = () => gh.phoneWrite('d.md', 'D');
