@@ -20,12 +20,6 @@ function bufToB64(buf) {
   for (let i = 0; i < bytes.length; i += step) s += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
   return btoa(s);
 }
-function b64ToBuf(b64) {
-  const s = atob(b64.replace(/\s/g, ''));
-  const out = new Uint8Array(s.length);
-  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
-  return out.buffer;
-}
 // git blob id = sha1("blob <size>\0" + bytes)
 async function gitBlobSha(buf) {
   const body = new Uint8Array(buf);
@@ -100,10 +94,7 @@ class GitHub {
     for (const e of t.tree) if (e.type === 'blob') files[e.path] = e.sha;
     return { treeSha: c.tree.sha, files };
   }
-  async blob(sha) {
-    const b = await this.must('GET', '/git/blobs/' + sha);
-    return b64ToBuf(b.content);
-  }
+
   async commit(headSha, baseTree, changes, message) {
     const tree = [];
     for (const c of changes) {
@@ -120,78 +111,23 @@ class GitHub {
   }
 }
 
-// <merge3>
-// Line-based three-way merge. base, mine, theirs are strings.
-// Changes from both sides are combined; where both changed the same lines
-// differently, `mine` wins for that stretch. Returns { text, conflicts }.
-function merge3(base, mine, theirs) {
-  if (mine === theirs) return { text: mine, conflicts: 0 };
-  if (base === mine) return { text: theirs, conflicts: 0 };
-  if (base === theirs) return { text: mine, conflicts: 0 };
-  const B = base.split('\n'), M = mine.split('\n'), T = theirs.split('\n');
-  if (B.length * Math.max(M.length, T.length) > 4e6) return { text: mine, conflicts: 1 };
-  // hunks: base[bs, be) is replaced by lines
-  const hunks = (a, b) => {
-    const n = a.length, m = b.length, L = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
-    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
-    const out = []; let i = 0, j = 0, h = null;
-    const flush = () => { if (h) { out.push(h); h = null; } };
-    while (i < n || j < m) {
-      if (i < n && j < m && a[i] === b[j]) { flush(); i++; j++; }
-      else if (j < m && (i >= n || L[i][j + 1] >= L[i + 1][j])) { h = h || { bs: i, be: i, lines: [] }; h.lines.push(b[j]); j++; }
-      else { h = h || { bs: i, be: i, lines: [] }; i++; h.be = i; }
-    }
-    flush();
-    return out;
-  };
-  const hm = hunks(B, M).map(h => ({ ...h, side: 'm' })), ht = hunks(B, T).map(h => ({ ...h, side: 't' }));
-  const all = hm.concat(ht).sort((x, y) => x.bs - y.bs || x.be - y.be);
-  const out = []; let pos = 0, conflicts = 0, k = 0;
-  // apply one side's hunks inside base[cs, ce)
-  const render = (list, cs, ce) => { const r = []; let p = cs; for (const h of list) { r.push(...B.slice(p, h.bs), ...h.lines); p = h.be; } r.push(...B.slice(p, ce)); return r; };
-  while (k < all.length) {
-    const cl = [all[k]]; let cs = all[k].bs, ce = all[k].be; k++;
-    while (k < all.length) {
-      const h = all[k];
-      const ins = h.bs === h.be || cl.some(c => c.bs === c.be && c.bs === h.bs);
-      if (h.bs < ce || (h.bs === ce && ins && cl.some(c => c.side !== h.side))) { cl.push(h); ce = Math.max(ce, h.be); k++; } else break;
-    }
-    out.push(...B.slice(pos, cs));
-    const sm = cl.filter(c => c.side === 'm'), st = cl.filter(c => c.side === 't');
-    if (!st.length) out.push(...render(sm, cs, ce));
-    else if (!sm.length) out.push(...render(st, cs, ce));
-    else {
-      const a = render(sm, cs, ce), b = render(st, cs, ce);
-      if (a.join('\n') !== b.join('\n')) conflicts++;
-      out.push(...a);
-    }
-    pos = ce;
-  }
-  out.push(...B.slice(pos));
-  return { text: out.join('\n'), conflicts };
-}
-// </merge3>
-
-const TEXT = /\.(md|txt|base|canvas|json|csv|css|js|html|ya?ml)$/i;
-const dec = new TextDecoder(), enc = new TextEncoder();
-
-// ---------- the sync itself, independent of Obsidian so it can be tested ----------
-// fs: { list(): Promise<[{path, mtime, size}]>, read(path): ArrayBuffer, write(path, buf), remove(path) }
-// state: { base: {path: sha}, cache: {path: {mtime, size, sha}} } — mutated in place
+// ---------- one-way backup: the Mac is the only source, GitHub mirrors it ----------
+// fs: { list(): Promise<[{path, mtime, size}]>, read(path): ArrayBuffer }
+// Nothing here ever writes, moves or deletes a file in the vault.
+// state: { cache: {path: {mtime, size, sha}} } — mutated in place
 async function syncOnce(o, fs, http, state, log) {
   log = log || (() => {});
   const gh = new GitHub(o, http);
   const ex = (o.exclude || '').split('\n').map(s => s.trim()).filter(Boolean);
   const skip = p => ex.some(e => e.endsWith('/') ? (p.startsWith(e) || p.includes('/' + e)) : (p === e || p.endsWith('/' + e)));
   const maxBytes = (o.maxMB || 25) * 1024 * 1024;
-  state.base = state.base || {};
   state.cache = state.cache || {};
+  delete state.base;
 
   let head = await gh.head();
   if (!head) { await gh.init(); head = await gh.head(); }
   const remote = await gh.remoteTree(head);
 
-  // local files and their blob ids (cached by mtime + size)
   const local = {};
   for (const f of await fs.list()) {
     if (skip(f.path) || f.size > maxBytes) continue;
@@ -203,54 +139,23 @@ async function syncOnce(o, fs, http, state, log) {
   }
   for (const p of Object.keys(state.cache)) if (!(p in local)) delete state.cache[p];
 
-  const paths = new Set([...Object.keys(local), ...Object.keys(remote.files).filter(p => !skip(p) && p !== '.vault-sync'), ...Object.keys(state.base)]);
-  const pushes = [];   // {path, buf|null}
-  const result = { pulled: 0, pushed: 0, deletedLocal: 0, deletedRemote: 0, merged: 0, overlaps: 0 };
-
-  for (const p of paths) {
-    const L = local[p] || null, R = remote.files[p] || null, B = state.base[p] || null;
-    if (L === R) { if (L) state.base[p] = L; else delete state.base[p]; continue; }
-    const localChanged = L !== B, remoteChanged = R !== B;
-    if (!localChanged && remoteChanged) {
-      if (R) { await fs.write(p, await gh.blob(R)); state.base[p] = R; result.pulled++; }
-      else { await fs.remove(p); delete state.base[p]; result.deletedLocal++; }
-      continue;
-    }
-    if (localChanged && !remoteChanged) {
-      pushes.push({ path: p, buf: L ? await fs.read(p) : null });
-      continue;
-    }
-    // both sides changed: merge into the same note, never a copy
-    if (L && R) {
-      const lbuf = await fs.read(p);
-      if (TEXT.test(p)) {
-        const theirs = dec.decode(await gh.blob(R));
-        // a base recorded by plugin 1.0 may never have been uploaded: then the Mac's text wins
-        let base = theirs;
-        if (B) { try { base = dec.decode(await gh.blob(B)); } catch (e) { if (e.status !== 404 && e.status !== 422) throw e; } }
-        const r = merge3(base, dec.decode(lbuf), theirs);
-        const out = enc.encode(r.text).buffer;
-        await fs.write(p, out);
-        pushes.push({ path: p, buf: out });
-        result.merged++; result.overlaps += r.conflicts;
-      } else {
-        pushes.push({ path: p, buf: lbuf });   // pictures and other files: the Mac's copy wins
-      }
-    } else if (L && !R) {
-      pushes.push({ path: p, buf: await fs.read(p) });   // deleted on the phone, edited here: keep the edit
-    } else if (!L && R) {
-      await fs.write(p, await gh.blob(R)); state.base[p] = R; result.pulled++;   // deleted here, edited on the phone: bring it back
-    }
+  const result = { pushed: 0, deletedRemote: 0, skippedDeletes: 0 };
+  const changes = [];
+  for (const p of Object.keys(local)) {
+    if (local[p] === remote.files[p]) continue;
+    const buf = await fs.read(p);                 // upload what is on disk right now
+    changes.push({ path: p, buf, sha: await gitBlobSha(buf) });
   }
+  const gone = Object.keys(remote.files).filter(p => !skip(p) && p !== '.vault-sync' && !(p in local));
+  // safety: an empty or half-loaded vault must not wipe the backup
+  const remoteCount = Object.keys(remote.files).filter(p => !skip(p) && p !== '.vault-sync').length;
+  const tooMany = Object.keys(local).length === 0 || (remoteCount >= 10 && gone.length > remoteCount / 2);
+  if (tooMany) result.skippedDeletes = gone.length;
+  else for (const p of gone) changes.push({ path: p, buf: null, sha: null });
 
-  if (pushes.length) {
-    // the base is the fingerprint of the bytes actually uploaded, not of an earlier read
-    for (const c of pushes) c.sha = c.buf ? await gitBlobSha(c.buf) : null;
-    await gh.commit(head, remote.treeSha, pushes, 'Mac から同期: ' + pushes.length + ' 件');
-    for (const c of pushes) {
-      if (c.sha) { state.base[c.path] = c.sha; result.pushed++; }
-      else { delete state.base[c.path]; result.deletedRemote++; }
-    }
+  if (changes.length) {
+    await gh.commit(head, remote.treeSha, changes, 'Mac から同期: ' + changes.length + ' 件');
+    for (const c of changes) { if (c.buf) result.pushed++; else result.deletedRemote++; }
   }
   log(result);
   return result;
@@ -269,7 +174,7 @@ class VaultSyncPlugin extends Plugin {
   async onload() {
     const saved = (await this.loadData()) || {};
     this.settings = Object.assign({}, DEFAULTS, saved.settings || {});
-    this.state = saved.state || { base: {}, cache: {} };
+    this.state = saved.state || { cache: {} };
     this.busy = false;
 
     this.status = this.addStatusBarItem();
@@ -318,8 +223,6 @@ class VaultSyncPlugin extends Plugin {
     return {
       list: async () => { const out = []; await walk('', out); return out; },
       read: p => a.readBinary(p),
-      write: async (p, buf) => { await ensureDir(p); await a.writeBinary(p, buf); },
-      remove: async p => { if (await a.exists(p)) await a.trashLocal(p); }
     };
   }
 
@@ -334,10 +237,10 @@ class VaultSyncPlugin extends Plugin {
       const r = await syncWithRetry(s, this.fsAdapter(), http, this.state);
       await this.save();
       const t = new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
-      this.setStatus('GitHub 同期済み ' + t);
+      this.setStatus('GitHub 送信済み ' + t);
       const changed = r.pulled + r.pushed + r.deletedLocal + r.deletedRemote;
-      if (r.overlaps) new Notice('同期: iPhone と Mac で同じ行が編集されていたので、Mac の内容を残しました（前の版は GitHub の履歴にあります）');
-      else if (manual) new Notice(changed ? '同期しました（受信 ' + (r.pulled + r.deletedLocal) + ' / 送信 ' + (r.pushed + r.deletedRemote) + '）' : '同期済みです');
+      if (r.skippedDeletes) new Notice('同期: 保管庫のファイルが急に大きく減っていたので、GitHub 側の削除（' + r.skippedDeletes + ' 件）は見送りました');
+      else if (manual) new Notice(r.pushed + r.deletedRemote ? 'GitHub に送りました（更新 ' + r.pushed + ' / 削除 ' + r.deletedRemote + '）' : '最新です');
     } catch (e) {
       console.error('[vault-sync]', e);
       this.setStatus('GitHub 同期エラー');
@@ -354,7 +257,7 @@ class VaultSyncSettings extends PluginSettingTab {
     const p = this.plugin;
     containerEl.empty();
     containerEl.createEl('h2', { text: 'GitHub Vault Sync' });
-    containerEl.createEl('p', { text: '保管庫を GitHub の非公開リポジトリと同期します。iPhone は同じリポジトリを Web アプリで開きます。' });
+    containerEl.createEl('p', { text: 'この Mac の保管庫を、GitHub の非公開リポジトリに一方向で送り続けます。GitHub から保管庫に書き戻すことはありません。iPhone は同じリポジトリを読み取り専用の Web アプリで開きます。' });
     new Setting(containerEl).setName('リポジトリ').setDesc('owner/名前（例: 417si/obsidian-vault）')
       .addText(t => t.setValue(p.settings.repo).onChange(async v => { p.settings.repo = v.trim(); await p.save(); }));
     new Setting(containerEl).setName('ブランチ')
@@ -372,4 +275,4 @@ class VaultSyncSettings extends PluginSettingTab {
 
 module.exports = VaultSyncPlugin;
 module.exports.default = VaultSyncPlugin;
-module.exports._test = { syncOnce, syncWithRetry, gitBlobSha, merge3 };
+module.exports._test = { syncOnce, syncWithRetry, gitBlobSha };

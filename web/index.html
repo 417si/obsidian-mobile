@@ -123,7 +123,8 @@ main{max-width:680px;margin:0 auto;padding:calc(var(--top) + 54px) 22px calc(var
 .md li{margin:.2em 0}
 .md li::marker{color:var(--faint)}
 .md li:has(> input[type=checkbox]){list-style:none;margin-left:-1.2em;padding-left:30px;position:relative}
-.md input[type=checkbox]{appearance:none;-webkit-appearance:none;width:18px;height:18px;margin:0;border:1.4px solid var(--faint);border-radius:50%;display:grid;place-items:center;background:none;cursor:pointer;position:absolute;left:0;top:.3em}
+.md input[type=checkbox]:disabled{opacity:1}
+.md input[type=checkbox]{appearance:none;-webkit-appearance:none;width:18px;height:18px;margin:0;border:1.4px solid var(--faint);border-radius:50%;display:grid;place-items:center;background:none;cursor:default;position:absolute;left:0;top:.3em}
 .md input[type=checkbox]:checked{background:var(--ink);border-color:var(--ink)}
 .md input[type=checkbox]:checked::after{content:"";width:4px;height:8px;border:solid var(--bg);border-width:0 1.8px 1.8px 0;transform:translate(0,-1px) rotate(45deg)}
 .md li.done{color:var(--faint);text-decoration:line-through;text-decoration-thickness:.5px}
@@ -162,9 +163,6 @@ main{max-width:680px;margin:0 auto;padding:calc(var(--top) + 54px) 22px calc(var
 .welcome p{margin:0;color:var(--sub);font-size:14px;max-width:30em}
 
 /* fab, sheet, toast */
-.fab{position:fixed;right:22px;bottom:calc(var(--bot) + 22px);z-index:9;width:52px;height:52px;border-radius:26px;border:0;background:var(--ink);color:var(--bg);display:grid;place-items:center}
-.fab svg{width:22px;height:22px;stroke-width:1.8}
-.fab:active{transform:scale(.93)}
 .scrim{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.28);display:flex;align-items:flex-end;justify-content:center;opacity:0;transition:opacity .2s}
 .scrim.on{opacity:1}
 .sheet{width:100%;max-width:560px;background:var(--bg);border-radius:18px 18px 0 0;padding:10px 22px calc(20px + var(--bot));transform:translateY(30px);transition:transform .2s}
@@ -184,7 +182,6 @@ main{max-width:680px;margin:0 auto;padding:calc(var(--top) + 54px) 22px calc(var
   <div class="bar-r" id="barr"></div>
 </div></div>
 <main id="main"></main>
-<button class="fab" id="fab" aria-label="新しいノート" hidden><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
 <div class="toast" id="toast" role="status"></div>
 <script>
 'use strict';
@@ -272,95 +269,6 @@ async function readBytes(path) {
 }
 const readText = async path => dec.decode(await readBytes(path));
 
-// <merge3>
-// Line-based three-way merge. base, mine, theirs are strings.
-// Changes from both sides are combined; where both changed the same lines
-// differently, `mine` wins for that stretch. Returns { text, conflicts }.
-function merge3(base, mine, theirs) {
-  if (mine === theirs) return { text: mine, conflicts: 0 };
-  if (base === mine) return { text: theirs, conflicts: 0 };
-  if (base === theirs) return { text: mine, conflicts: 0 };
-  const B = base.split('\n'), M = mine.split('\n'), T = theirs.split('\n');
-  if (B.length * Math.max(M.length, T.length) > 4e6) return { text: mine, conflicts: 1 };
-  // hunks: base[bs, be) is replaced by lines
-  const hunks = (a, b) => {
-    const n = a.length, m = b.length, L = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
-    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
-    const out = []; let i = 0, j = 0, h = null;
-    const flush = () => { if (h) { out.push(h); h = null; } };
-    while (i < n || j < m) {
-      if (i < n && j < m && a[i] === b[j]) { flush(); i++; j++; }
-      else if (j < m && (i >= n || L[i][j + 1] >= L[i + 1][j])) { h = h || { bs: i, be: i, lines: [] }; h.lines.push(b[j]); j++; }
-      else { h = h || { bs: i, be: i, lines: [] }; i++; h.be = i; }
-    }
-    flush();
-    return out;
-  };
-  const hm = hunks(B, M).map(h => ({ ...h, side: 'm' })), ht = hunks(B, T).map(h => ({ ...h, side: 't' }));
-  const all = hm.concat(ht).sort((x, y) => x.bs - y.bs || x.be - y.be);
-  const out = []; let pos = 0, conflicts = 0, k = 0;
-  // apply one side's hunks inside base[cs, ce)
-  const render = (list, cs, ce) => { const r = []; let p = cs; for (const h of list) { r.push(...B.slice(p, h.bs), ...h.lines); p = h.be; } r.push(...B.slice(p, ce)); return r; };
-  while (k < all.length) {
-    const cl = [all[k]]; let cs = all[k].bs, ce = all[k].be; k++;
-    while (k < all.length) {
-      const h = all[k];
-      const ins = h.bs === h.be || cl.some(c => c.bs === c.be && c.bs === h.bs);
-      if (h.bs < ce || (h.bs === ce && ins && cl.some(c => c.side !== h.side))) { cl.push(h); ce = Math.max(ce, h.be); k++; } else break;
-    }
-    out.push(...B.slice(pos, cs));
-    const sm = cl.filter(c => c.side === 'm'), st = cl.filter(c => c.side === 't');
-    if (!st.length) out.push(...render(sm, cs, ce));
-    else if (!sm.length) out.push(...render(st, cs, ce));
-    else {
-      const a = render(sm, cs, ce), b = render(st, cs, ce);
-      if (a.join('\n') !== b.join('\n')) conflicts++;
-      out.push(...a);
-    }
-    pos = ce;
-  }
-  out.push(...B.slice(pos));
-  return { text: out.join('\n'), conflicts };
-}
-// </merge3>
-
-// Save a note. `base` is the text this edit started from: if the Mac changed the
-// note in the meantime, both sets of changes are merged into the same note.
-async function writeText(path, text, message, base) {
-  let out = text, overlaps = 0, merged = false;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const content = b64.from(enc.encode(out));
-    const body = { message: message || ('iPhone: ' + baseName(path)), content, branch: S.branch };
-    if (V.files[path]) body.sha = V.files[path];
-    try {
-      const j = await gh('PUT', '/contents/' + encPath(path), body);
-      await finishWrite(path, j, content);
-      if (overlaps) toast('Mac でも同じ行が変わっていたので、この iPhone の内容を残しました');
-      return { path, text: out, merged };
-    } catch (e) {
-      if (!(e.status === 409 || e.status === 422) || attempt === 3) throw e;
-      // someone else saved first: read their version and merge into it
-      const cur = await gh('GET', '/contents/' + encPath(path) + '?ref=' + encodeURIComponent(S.branch));
-      const theirs = dec.decode(b64.to(cur.content));
-      V.files[path] = cur.sha;
-      await db.put('blobs', cur.sha, cur.content.replace(/\s/g, ''));
-      if (theirs === out) { return { path, text: out, merged: true }; }
-      const r = base == null ? { text: out, conflicts: 0 } : merge3(base, out, theirs);
-      out = r.text; overlaps += r.conflicts; merged = true;
-      base = theirs;   // the next attempt builds on what is there now
-    }
-  }
-}
-async function finishWrite(path, j, content) {
-  V.files[path] = j.content.sha;
-  V.head = j.commit.sha; V.at = Date.now();
-  await db.put('blobs', j.content.sha, content);
-  await db.put('kv', 'tree:' + S.repo, { files: V.files, head: V.head, at: V.at });
-}
-async function removeFile(path) {
-  await gh('DELETE', '/contents/' + encPath(path), { message: 'iPhone: 削除 ' + baseName(path), sha: V.files[path], branch: S.branch });
-  delete V.files[path]; V.head = null; await loadTree(true);
-}
 
 // ===== names and links =====
 const baseName = p => p.split('/').pop();
@@ -422,12 +330,6 @@ function preprocess(body, from) {
 }
 const purify = html => DOMPurify.sanitize(html, { ADD_ATTR: ['data-target', 'data-path', 'data-vault', 'target'] });
 
-function taskLines(text) {
-  // line numbers of "- [ ]" items, in order, skipping code fences (same order marked renders them)
-  const out = []; let fence = false;
-  text.split('\n').forEach((l, i) => { if (/^\s*```/.test(l)) fence = !fence; else if (!fence && /^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]/.test(l)) out.push(i); });
-  return out;
-}
 
 // ===== bases (Obsidian .base) — the subset the dashboard uses =====
 function parseBase(src) {
@@ -469,9 +371,6 @@ const I = {
   chev: '<svg class="i chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>',
   sync: '<svg class="i" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.6L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.3 4.6l1.7-2.1M20 20v-4.5h-4.5"/></svg>',
   gear: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
-  edit: '<svg class="i" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>',
-  pin: '<svg class="i ic" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3v2H7v-2l3-3z"/><path d="M12 15v5"/></svg>',
-  check: '<svg class="i" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>',
 };
 const STATUS = { text: '', err: false };
 let toastTimer;
@@ -485,7 +384,7 @@ function setStatus(t, err) {
 const statusHtml = () => '<span class="dot' + (STATUS.err ? ' err' : V.online ? '' : ' off') + '"></span>' + esc(STATUS.text || (V.at ? syncedLabel() : ''));
 
 // top bar: back target, compact title, right-hand buttons
-function bar({ title = '', back = null, right = [], always = false, cancel = null, fab = false }) {
+function bar({ title = '', back = null, right = [], always = false, cancel = null }) {
   $('title').textContent = title;
   $('bar').classList.toggle('always', always);
   $('back').hidden = !back; $('backlbl').textContent = back ? back.label : '';
@@ -498,7 +397,6 @@ function bar({ title = '', back = null, right = [], always = false, cancel = nul
     el.innerHTML = b.icon ? I[b.icon] : esc(b.text); el.onclick = b.run; if (b.id) el.id = b.id;
     r.appendChild(el);
   }
-  $('fab').hidden = !fab;
   onScroll();
 }
 function onScroll() { const lt = main.querySelector('.lt'); const past = lt ? lt.getBoundingClientRect().bottom < 60 + (parseInt(getComputedStyle(document.documentElement).getPropertyValue('--top')) || 0) : window.scrollY > 4; $('bar').classList.toggle('scrolled', past || window.scrollY > 4); }
@@ -538,7 +436,7 @@ function viewFolder(folder, q) {
   const name = folder ? baseName(folder) : '保管庫';
   const parent = folder ? dirOf(folder) : null;
   bar({ title: name, back: folder ? backTo('#/f/' + enc1(parent), parent ? baseName(parent) : '保管庫') : null,
-        right: [{ icon: 'sync', aria: '同期', run: refresh, id: 'btn-sync' }].concat(folder ? [] : [{ icon: 'gear', aria: '設定', run: () => go('#/settings') }]), fab: true });
+        right: [{ icon: 'sync', aria: '更新', run: refresh, id: 'btn-sync' }].concat(folder ? [] : [{ icon: 'gear', aria: '設定', run: () => go('#/settings') }]) });
 
   const dirs = new Map(), files = [];
   for (const p of all) {
@@ -584,7 +482,6 @@ function viewFolder(folder, q) {
   render(q);
   const qi = $('q');
   qi.oninput = () => { const v = qi.value.trim(); history.replaceState(null, '', v ? '#/s/' + enc1(v) + (folder ? '' : '') : '#/f/' + enc1(folder)); render(v); };
-  $('fab').onclick = () => newNote(folder);
   void noteCount;
 }
 function fileRow(p, showDir) {
@@ -594,33 +491,10 @@ function fileRow(p, showDir) {
   return '<a class="row" href="#/n/' + enc1(p) + '">' + (/\.md$/i.test(p) ? '' : ICON(p)) + '<div class="tx"><div class="nm">' + esc(nm) + '</div>' + (meta ? '<div class="mt">' + esc(meta) + '</div>' : '') + '</div>' + (x ? dueBadge(x.y, x.m, x.d) : '') + I.chev + '</a>';
 }
 
-// ----- new note sheet -----
-function newNote(folder) {
-  const sc = document.createElement('div'); sc.className = 'scrim';
-  sc.innerHTML = '<div class="sheet" role="dialog" aria-label="新しいノート"><div class="grab"></div><h3>新しいノート</h3><div class="where">' + esc(folder || '保管庫') + ' に作ります</div><input id="nn" placeholder="ノートの名前" enterkeyhint="done"><button class="btn" id="nn-go">作成</button></div>';
-  document.body.appendChild(sc);
-  requestAnimationFrame(() => sc.classList.add('on'));
-  const close = () => { sc.classList.remove('on'); setTimeout(() => sc.remove(), 200); };
-  sc.onclick = e => { if (e.target === sc) close(); };
-  const inp = sc.querySelector('#nn'); setTimeout(() => inp.focus(), 60);
-  const make = async () => {
-    const name = inp.value.trim().replace(/[\\/:]/g, '-');
-    if (!name) return;
-    const path = (folder ? folder + '/' : '') + (/\.md$/i.test(name) ? name : name + '.md');
-    if (V.files[path]) { toast('同じ名前のノートがあります'); return; }
-    sc.querySelector('#nn-go').textContent = '作成中…';
-    try { await writeText(path, '# ' + name.replace(/\.md$/i, '') + '\n\n', 'iPhone: 新規 ' + baseName(path)); close(); go('#/e/' + enc1(path)); }
-    catch (e) { sc.querySelector('#nn-go').textContent = '作成'; toast('作れませんでした: ' + e.message); }
-  };
-  sc.querySelector('#nn-go').onclick = make;
-  inp.onkeydown = e => { if (e.key === 'Enter') make(); };
-}
-
 // ----- note -----
 async function viewNote(path) {
   const dir = dirOf(path);
-  const editable = /\.(md|txt)$/i.test(path);
-  bar({ title: dated(path) ? dated(path).rest : stem(path), back: backTo('#/f/' + enc1(dir), dir ? baseName(dir) : '保管庫'), right: editable ? [{ icon: 'edit', aria: '編集', run: () => go('#/e/' + enc1(path)) }] : [] });
+  bar({ title: dated(path) ? dated(path).rest : stem(path), back: backTo('#/f/' + enc1(dir), dir ? baseName(dir) : '保管庫') });
   if (!V.files[path]) { main.innerHTML = '<div class="empty">このノートは見つかりません。Mac で名前が変わったか、削除されたかもしれません。</div>'; return; }
   pushRecent(path);
   const head = t => '<div class="lt"><h1>' + esc(t) + '</h1></div>';
@@ -641,20 +515,7 @@ async function viewNote(path) {
   const h1 = main.querySelector('.md > h1:first-child');
   if (h1) { const lt = document.createElement('div'); lt.className = 'lt'; h1.replaceWith(lt); lt.appendChild(h1); main.prepend(lt); }
   main.querySelectorAll('.md table').forEach(t => { if (t.closest('.tw')) return; const w = document.createElement('div'); w.className = 'tw'; t.replaceWith(w); w.appendChild(t); });
-  const lines = taskLines(body);
-  main.querySelectorAll('.md input[type=checkbox]').forEach((cb, i) => {
-    cb.disabled = false;
-    const li = cb.closest('li'); if (li && cb.checked) li.classList.add('done');
-    cb.onchange = async () => {
-      const ln = lines[i]; if (ln == null) return;
-      const all = text.split('\n'); const at = fmLines + ln;
-      all[at] = all[at].replace(/\[( |x|X)\]/, cb.checked ? '[x]' : '[ ]');
-      const next = all.join('\n');
-      if (li) li.classList.toggle('done', cb.checked);
-      try { const res = await writeText(path, next, 'iPhone: ' + (cb.checked ? '完了 ' : '未完了 ') + stem(path), text); text = res.text; if (res.merged) route(true); }
-      catch (e) { cb.checked = !cb.checked; if (li) li.classList.toggle('done', cb.checked); toast('保存できませんでした: ' + e.message); }
-    };
-  });
+  main.querySelectorAll('.md input[type=checkbox]').forEach(cb => { cb.disabled = true; const li = cb.closest('li'); if (li && cb.checked) li.classList.add('done'); });
   main.querySelectorAll('.base').forEach(renderBase);
   main.querySelectorAll('img[data-vault]').forEach(async img => { try { img.src = URL.createObjectURL(new Blob([await readBytes(img.dataset.vault)], { type: mimeOf(img.dataset.vault) })); } catch {} });
   wire(); onScroll();
@@ -676,76 +537,17 @@ function wire() {
 }
 const mimeOf = p => ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' }[p.split('.').pop().toLowerCase()] || 'application/octet-stream');
 
-// ----- editor -----
-async function viewEdit(path) {
-  let text = '';
-  try { text = V.files[path] ? await readText(path) : ''; } catch (e) { toast(e.message); }
-  const original = text;
-  const draftKey = 'draft:' + S.repo + ':' + path;
-  bar({ title: dated(path) ? dated(path).rest : stem(path), always: true, cancel: () => leave(), right: [{ text: '保存', strong: true, run: () => save(), id: 'btn-save' }] });
-  main.innerHTML = '<textarea class="ed" id="ed" spellcheck="false" autocapitalize="sentences" aria-label="本文"></textarea>';
-  const acc = document.createElement('div'); acc.className = 'acc'; acc.id = 'acc';
-  acc.innerHTML = '<button data-k="task" aria-label="チェック項目">' + I.check + '</button><button data-k="h" aria-label="見出し">H</button><button data-k="li" aria-label="箇条書き">—</button><button data-k="link" aria-label="リンク">[[ ]]</button><span class="sp"></span><button class="del" data-k="del">削除</button>';
-  document.body.appendChild(acc);
-  const ed = $('ed'); ed.value = text;
-  const draft = store.get(draftKey, null);
-  if (draft != null && draft !== text && confirm('保存していない下書きがあります。復元しますか？')) ed.value = draft;
-  ed.oninput = () => store.set(draftKey, ed.value);
-  // keep the accessory row above the keyboard
-  const vv = window.visualViewport;
-  const place = () => { if (!vv || !document.body.contains(acc)) return; acc.style.bottom = Math.max(0, window.innerHeight - vv.height - vv.offsetTop) + 'px'; };
-  if (vv) { vv.addEventListener('resize', place); vv.addEventListener('scroll', place); }
-  const lineStart = () => ed.value.lastIndexOf('\n', ed.selectionStart - 1) + 1;
-  const insertAtLine = prefix => {
-    // an empty line gets the prefix; otherwise start a fresh line below the current one
-    const s = lineStart(); let e = ed.value.indexOf('\n', ed.selectionStart); if (e < 0) e = ed.value.length;
-    if (ed.value.slice(s, e).trim() === '') ed.setRangeText(prefix, s, e, 'end');
-    else ed.setRangeText('\n' + prefix, e, e, 'end');
-    ed.focus(); ed.dispatchEvent(new Event('input'));
-  };
-  acc.onclick = async e => {
-    const b = e.target.closest('button'); if (!b) return;
-    e.preventDefault();
-    const k = b.dataset.k;
-    if (k === 'task') insertAtLine('- [ ] ');
-    if (k === 'h') insertAtLine('## ');
-    if (k === 'li') insertAtLine('- ');
-    if (k === 'link') { const a = ed.selectionStart, z = ed.selectionEnd; const sel = ed.value.slice(a, z); ed.setRangeText('[[' + sel + ']]', a, z, 'end'); if (!sel) ed.setSelectionRange(a + 2, a + 2); ed.focus(); ed.dispatchEvent(new Event('input')); }
-    if (k === 'del') {
-      if (!confirm('「' + stem(path) + '」を削除しますか？ Mac の Obsidian からも消えます（Mac では .trash フォルダに移ります）')) return;
-      try { await removeFile(path); store.del(draftKey); cleanup(); toast('削除しました'); go('#/f/' + enc1(dirOf(path))); }
-      catch (err) { toast('削除できませんでした: ' + err.message); }
-    }
-  };
-  const cleanup = () => { acc.remove(); if (vv) { vv.removeEventListener('resize', place); vv.removeEventListener('scroll', place); } };
-  editorCleanup = cleanup;
-  function leave() {
-    if (ed.value !== original && !confirm('保存せずに閉じますか？（下書きはこの端末に残ります）')) return;
-    cleanup(); go('#/n/' + enc1(path));
-  }
-  async function save() {
-    if (ed.value === original) { cleanup(); go('#/n/' + enc1(path)); return; }
-    const btn = $('btn-save'); btn.textContent = '保存中…';
-    try {
-      const res = await writeText(path, ed.value, null, original);
-      store.del(draftKey); cleanup(); toast(res.merged ? 'Mac の変更とまとめて保存しました' : '保存しました');
-      location.replace('#/n/' + enc1(path));
-    } catch (e) { btn.textContent = '保存'; toast('保存できませんでした: ' + e.message + '（下書きは残っています）'); }
-  }
-}
-let editorCleanup = null;
-
 // ----- settings -----
 function viewSetup(first) {
   bar({ title: '設定', always: !first, back: first ? null : backTo('#/f/', '保管庫') });
   main.innerHTML = (first
-    ? '<div class="welcome"><img src="apple-touch-icon.png" alt=""><h1>Sync</h1><p>Mac の Obsidian と同じ GitHub の非公開リポジトリを開きます。</p></div>'
+    ? '<div class="welcome"><img src="apple-touch-icon.png" alt=""><h1>Sync</h1><p>Mac の Obsidian から GitHub に送られたノートを、iPhone で読むためのアプリです。</p></div>'
     : '<div class="lt"><h1>設定</h1></div>') + `
     <div class="sec"><h2>GitHub</h2><div class="group form">
       <label class="fld"><span>リポジトリ（owner/名前）</span><input id="f-repo" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(S.repo)}"></label>
       <label class="fld"><span>ブランチ</span><input id="f-branch" autocapitalize="off" autocorrect="off" value="${esc(S.branch)}"></label>
       <label class="fld"><span>トークン</span><input id="f-token" type="password" autocomplete="off" placeholder="github_pat_…" value="${esc(S.token)}"></label>
-    </div><div class="hint">fine-grained token で、このリポジトリの Contents を Read and write にしたもの。トークンはこの iPhone の中にだけ保存されます。</div></div>
+    </div><div class="hint">このアプリは読むだけです。fine-grained token で、このリポジトリの Contents を Read-only にしたもので足ります。トークンはこの iPhone の中にだけ保存されます。</div></div>
     <div class="sec"><h2>Display</h2><div class="group form">
       <label class="fld"><span>ピン留めするノート（いちばん上に出ます）</span><input id="f-pin" autocapitalize="off" autocorrect="off" value="${esc(S.pin || '')}" placeholder="例: 00 課題ダッシュボード.md"></label>
     </div></div>
@@ -767,7 +569,6 @@ function viewSetup(first) {
 
 // ===== router =====
 async function route(keepScroll) {
-  if (editorCleanup) { editorCleanup(); editorCleanup = null; }
   if (!S.token) { viewSetup(true); return; }
   const h = decodeURIComponent(location.hash.slice(1) || '/f/');
   if (keepScroll !== true) window.scrollTo(0, 0);
@@ -777,14 +578,14 @@ async function route(keepScroll) {
   if (h.startsWith('/f/')) return viewFolder(h.slice(3));
   if (h.startsWith('/s/')) return viewFolder('', h.slice(3));
   if (h.startsWith('/n/')) return viewNote(h.slice(3));
-  if (h.startsWith('/e/')) return viewEdit(h.slice(3));
+  if (h.startsWith('/e/')) { location.replace('#/n/' + enc1(h.slice(3))); return; }
   viewFolder('');
 }
 window.addEventListener('hashchange', () => route());
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState !== 'visible' || !S.token) return;
   const before = V.head; await loadTree(false);
-  if (V.head !== before && !location.hash.startsWith('#/e/')) route(true);
+  if (V.head !== before) route(true);
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 route();

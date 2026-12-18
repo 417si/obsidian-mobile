@@ -52,9 +52,8 @@ function fakeVault(init) {
     set(p, s) { if (s == null) delete files[p]; else files[p] = { buf: enc(s), mtime: Date.now() + (t++) }; },
     fs: {
       list: async () => Object.entries(files).map(([path, f]) => ({ path, mtime: f.mtime, size: f.buf.byteLength })),
-      read: async p => files[p].buf,
-      write: async (p, buf) => { files[p] = { buf, mtime: Date.now() + (t++) }; },
-      remove: async p => { delete files[p]; }
+      read: async p => files[p].buf
+      // no write or remove: the plugin must never touch the vault
     }
   };
 }
@@ -65,72 +64,47 @@ const o = { repo: 'o/r', branch: 'main', token: 'x', exclude: '.obsidian/\n.DS_S
   const gh = fakeGitHub();
   const v = fakeVault({ 'a.md': 'A', '課題/b.md': 'B', '.obsidian/app.json': '{}', 'x/.DS_Store': 'junk' });
   const st = {};
-  // 1. first sync uploads everything (except excluded)
+  const snapshot = () => JSON.stringify(Object.entries(v.files).map(([p, f]) => [p, dec(f.buf), f.mtime]));
+  // 1. first run uploads everything except excluded files
   let r = await syncWithRetry(o, v.fs, gh.http, st);
   assert.deepStrictEqual(Object.keys(gh.files()).sort(), ['.vault-sync', 'a.md', '課題/b.md']);
   assert.strictEqual(r.pushed, 2);
   // 2. nothing changed: no commit
   r = await syncWithRetry(o, v.fs, gh.http, st);
-  assert.strictEqual(r.pushed + r.pulled, 0);
-  // 3. phone edits b, mac edits a
-  gh.phoneWrite('課題/b.md', 'B2'); v.set('a.md', 'A2');
+  assert.strictEqual(r.pushed + r.deletedRemote, 0);
+  // 3. Mac edits and new notes go up
+  v.set('a.md', 'A2'); v.set('new.md', 'N');
+  await syncWithRetry(o, v.fs, gh.http, st);
+  assert.strictEqual(gh.read('a.md'), 'A2'); assert.strictEqual(gh.read('new.md'), 'N');
+  // 4. a Mac deletion is mirrored
+  v.set('new.md', null);
   r = await syncWithRetry(o, v.fs, gh.http, st);
-  assert.strictEqual(v.text('課題/b.md'), 'B2'); assert.strictEqual(gh.read('a.md'), 'A2');
-  // 4. phone creates a note, mac deletes one
-  gh.phoneWrite('new.md', 'N'); v.set('a.md', null);
-  r = await syncWithRetry(o, v.fs, gh.http, st);
-  assert.strictEqual(v.text('new.md'), 'N'); assert.ok(!('a.md' in gh.files()));
-  // 5. phone deletes a note -> mac deletes it too
-  gh.phoneWrite('new.md', null);
-  r = await syncWithRetry(o, v.fs, gh.http, st);
-  assert.ok(!('new.md' in v.files)); assert.strictEqual(r.deletedLocal, 1);
-  // 6. both edit the same note on different lines -> one merged note, no copy
-  v.set('課題/b.md', 'line1\nline2\nline3'); await syncWithRetry(o, v.fs, gh.http, st);
-  gh.phoneWrite('課題/b.md', 'line1 phone\nline2\nline3'); v.set('課題/b.md', 'line1\nline2\nline3 mac');
-  r = await syncWithRetry(o, v.fs, gh.http, st);
-  assert.strictEqual(r.merged, 1); assert.strictEqual(r.overlaps, 0);
-  assert.strictEqual(v.text('課題/b.md'), 'line1 phone\nline2\nline3 mac');
-  assert.strictEqual(gh.read('課題/b.md'), 'line1 phone\nline2\nline3 mac');
-  assert.ok(!Object.keys(v.files).some(p => /iPhone|衝突/.test(p)), 'no copy files');
-  // 6b. same line on both sides -> Mac wins, still no copy
-  gh.phoneWrite('課題/b.md', 'PHONE\nline2\nline3 mac'); v.set('課題/b.md', 'MAC\nline2\nline3 mac');
-  r = await syncWithRetry(o, v.fs, gh.http, st);
-  assert.strictEqual(r.overlaps, 1); assert.strictEqual(gh.read('課題/b.md'), 'MAC\nline2\nline3 mac');
-  assert.ok(!Object.keys(v.files).some(p => /iPhone|衝突/.test(p)), 'no copy files');
-  // 6c. THE BUG: the note changes between being fingerprinted and being uploaded (typing during sync)
-  v.set('課題/b.md', 'typing 1');
+  assert.ok(!('new.md' in gh.files())); assert.strictEqual(r.deletedRemote, 1);
+  // 5. THE REPORTED BUG: anything else changing GitHub never reaches the vault; the Mac's text wins
+  const before = snapshot();
+  gh.phoneWrite('a.md', 'OLD TEXT FROM ELSEWHERE'); gh.phoneWrite('stray.md', 'X'); gh.phoneWrite('課題/b.md', null);
+  await syncWithRetry(o, v.fs, gh.http, st);
+  assert.strictEqual(snapshot(), before, 'vault untouched');
+  assert.strictEqual(gh.read('a.md'), 'A2'); assert.strictEqual(gh.read('課題/b.md'), 'B'); assert.ok(!('stray.md' in gh.files()));
+  // 6. typing during a sync: the newest text on disk is what ends up on GitHub
+  v.set('a.md', 'typing 1');
   const realRead = v.fs.read; let reads = 0;
-  v.fs.read = async p => { if (p === '課題/b.md' && ++reads === 2) v.set(p, 'typing 1 and more'); return realRead(p); };
+  v.fs.read = async p => { if (p === 'a.md' && ++reads === 1) v.set(p, 'typing 1 and more'); return realRead(p); };
   await syncWithRetry(o, v.fs, gh.http, st);
   v.fs.read = realRead;
-  v.set('課題/b.md', 'typing 1 and more, still typing');
-  r = await syncWithRetry(o, v.fs, gh.http, st);
-  assert.strictEqual(r.merged, 0, 'a Mac-only edit must not be treated as a two-sided edit');
-  assert.strictEqual(gh.read('課題/b.md'), 'typing 1 and more, still typing');
-  assert.ok(!Object.keys(v.files).some(p => /iPhone|衝突/.test(p)), 'no copy files');
-  // 6d. state from plugin 1.0 points at a base that was never uploaded: no crash, Mac wins, no copy
-  st.base['課題/b.md'] = 'f'.repeat(40);
-  gh.phoneWrite('課題/b.md', 'phone side'); v.set('課題/b.md', 'mac side');
-  r = await syncWithRetry(o, v.fs, gh.http, st);
-  assert.strictEqual(gh.read('課題/b.md'), 'mac side'); assert.strictEqual(v.text('課題/b.md'), 'mac side');
-  assert.ok(!Object.keys(v.files).some(p => /iPhone|衝突/.test(p)), 'no copy files');
-  // 7. phone pushes while the mac is committing -> retry, nothing lost
-  v.set('c.md', 'C'); gh.raceOnce = () => gh.phoneWrite('d.md', 'D');
-  r = await syncWithRetry(o, v.fs, gh.http, st);
-  assert.strictEqual(gh.read('c.md'), 'C'); assert.strictEqual(v.text('d.md'), 'D');
-  // 8. lost state (plugin reinstalled): nothing deleted on either side
-  const st2 = {}; v.set('only-mac.md', 'M');
-  gh.phoneWrite('only-phone.md', 'P');
-  r = await syncWithRetry(o, v.fs, gh.http, st2);
-  assert.strictEqual(r.deletedLocal + r.deletedRemote, 0);
-  assert.strictEqual(v.text('only-phone.md'), 'P'); assert.strictEqual(gh.read('only-mac.md'), 'M');
-  // 9. binary file round trip
+  await syncWithRetry(o, v.fs, gh.http, st);
+  assert.strictEqual(gh.read('a.md'), 'typing 1 and more');
+  // 7. GitHub moves while the Mac commits -> retry, Mac still wins
+  v.set('c.md', 'C'); gh.raceOnce = () => gh.phoneWrite('a.md', 'race');
+  await syncWithRetry(o, v.fs, gh.http, st);
+  assert.strictEqual(gh.read('c.md'), 'C'); assert.strictEqual(gh.read('a.md'), 'typing 1 and more');
+  // 8. safety: an empty (not yet loaded) vault does not wipe the backup
+  const empty = fakeVault({});
+  r = await syncWithRetry(o, empty.fs, gh.http, {});
+  assert.ok('a.md' in gh.files() && 'c.md' in gh.files()); assert.ok(r.skippedDeletes > 0);
+  // 9. binary files go up unchanged
   const bin = new Uint8Array([0, 255, 1, 2, 128]).buffer; v.files['img.png'] = { buf: bin, mtime: 99999999999 };
-  await syncWithRetry(o, v.fs, gh.http, st2);
+  await syncWithRetry(o, v.fs, gh.http, st);
   assert.deepStrictEqual(Buffer.from(gh.blobs[gh.files()['img.png']], 'base64'), Buffer.from(bin));
-  // 10. a second vault (fresh) gets everything
-  const v2 = fakeVault({});
-  await syncWithRetry(o, v2.fs, gh.http, {});
-  assert.deepStrictEqual(Object.keys(v2.files).sort(), Object.keys(gh.files()).filter(p => p !== '.vault-sync').sort());
   console.log('all sync tests passed');
 })().catch(e => { console.error(e); process.exit(1); });

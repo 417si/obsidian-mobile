@@ -1,9 +1,9 @@
 {
   "id": "github-vault-sync",
   "name": "GitHub Vault Sync",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "minAppVersion": "1.4.0",
-  "description": "保管庫を GitHub の非公開リポジトリと REST API で同期します（git 不要）。",
+  "description": "Mac の保管庫を GitHub の非公開リポジトリへ一方向で送り続けます（git 不要、保管庫には書き込みません）。",
   "author": "417si",
   "isDesktopOnly": false
 }
